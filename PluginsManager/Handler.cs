@@ -1,22 +1,46 @@
-﻿using Autodesk.Revit.UI;
+using Autodesk.Revit.UI;
 using System;
 
 namespace PluginsManager
 {
     public class Handler : IExternalEventHandler
     {
-        private CommandManager _command_manager;
+        private readonly CommandManager _command_manager;
+
+        public Action<UIApplication> PendingUiAction { get; set; }
+        public Action PendingCommandCompleted { get; set; }
 
         public Handler(CommandManager command_manager)
         {
             _command_manager = command_manager;
         }
+
         public void Execute(UIApplication app)
         {
+            if (_command_manager.UiApp == null && app != null)
+            {
+                _command_manager.UiApp = app;
+            }
+
+            Action<UIApplication> uiAction = PendingUiAction;
+            PendingUiAction = null;
+
+            string commandCode = GlobComandName.Name;
+            Action onCompleted = PendingCommandCompleted;
+            PendingCommandCompleted = null;
+
             try
             {
-                _command_manager.RunCommand(GlobComandName.Name);
-                
+                if (uiAction != null)
+                {
+                    uiAction(app);
+                }
+
+                if (!string.IsNullOrWhiteSpace(commandCode))
+                {
+                    GlobComandName.Name = string.Empty;
+                    _command_manager.RunCommand(commandCode);
+                }
             }
             catch (Exception ex)
             {
@@ -26,14 +50,13 @@ namespace PluginsManager
             }
             finally
             {
-                _command_manager.ExternalEvent?.Dispose();
-                _command_manager.ExternalEvent = null;
+                onCompleted?.Invoke();
             }
         }
 
         public string GetName()
         {
-            return "My Dynamic External Event Handler";
+            return "PluginsManager External Event Handler";
         }
     }
 }

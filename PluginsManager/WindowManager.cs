@@ -1,9 +1,9 @@
 using Autodesk.Revit.UI;
+using PluginsManager.UI;
 using System;
-using System.Diagnostics;
-using System.Drawing;
+using System.Collections.Generic;
 using System.Linq;
-using System.Windows.Forms;
+using System.Windows.Controls;
 using static PluginsManager.Const;
 
 namespace PluginsManager
@@ -11,25 +11,29 @@ namespace PluginsManager
     public class WindowManager
     {
         public ExternalEvent External_event { get; set; }
-        public PluginsManagerForm Window { get; set; }
+        public MainWindow Window { get; set; }
         public CommandManager Command_manager { get; set; }
         public UIApplication UiApp { get; set; }
+
+        private readonly Dictionary<string, List<CommandViewItem>> _tabItemsCache =
+            new Dictionary<string, List<CommandViewItem>>();
 
         public WindowManager(CommandManager command_manager, UIApplication uiApp)
         {
             Command_manager = command_manager;
             UiApp = uiApp;
             External_event = Command_manager.ExternalEvent;
-            PluginsManagerForm window = new PluginsManagerForm();
+
+            MainWindow window = new MainWindow();
             Window = window;
-            window.Text = $"Менеджер плагинов";
-            window.groupBox1.Text = $"Информация";
-            window.tabControl.Font = new Font("Microsoft Sans Serif", 10, FontStyle.Regular);
-            window.toolStripButton1.Click += (s, e) => ChangeFolder();
-            window.toolStripButton1.Text = "Выбрать папку";
-            window.toolStripButton3.Click += (s, e) => { Refrash(); };
-            window.toolStripButton3.Text = "Обновить";
-            window.richTextBox1.LinkClicked += RichTextBox1_LinkClicked;
+
+            window.BtnSelectFolder.Click += (s, e) => ChangeFolder();
+            window.BtnRefresh.Click += (s, e) => Refrash();
+            window.CategoriesTabControl.SelectionChanged += (s, e) => UpdateCommandList();
+            window.SearchTextBox.TextChanged += (s, e) => UpdateCommandList();
+            window.CommandsListBox.SelectionChanged += CommandsListBox_SelectionChanged;
+            window.RunCommandRequested += Window_RunCommandRequested;
+
             CreateTabs();
             window.ShowDialog();
         }
@@ -46,7 +50,6 @@ namespace PluginsManager
                 CommandConfig.GetDllSettings();
                 Dllmanager.CopyDll();
                 Command_manager.Refresh(PathManager.tempDllDir);
-                Window.tabControl.TabPages.Clear();
                 CreateTabs();
             }
         }
@@ -59,183 +62,106 @@ namespace PluginsManager
             CommandConfig.GetDllSettings();
             Dllmanager.CopyDll();
             Command_manager.Refresh(PathManager.tempDllDir);
-            Window.tabControl.TabPages.Clear();
             CreateTabs();
         }
 
-        void table_CellClickRunCommand(object sender, DataGridViewCellEventArgs e, DataGridView dataGridView)
+        private void Window_RunCommandRequested(object sender, CommandViewItem item)
         {
-            if (e.RowIndex < 0 || e.ColumnIndex != dataGridView.Columns["Выбор"].Index) return;
-            GlobComandName.Name = dataGridView["id", e.RowIndex].Value.ToString();
+            if (item == null) return;
+            item.RunState = "Running";
+            GlobComandName.Name = item.Code;
             External_event.Raise();
             Window.Close();
         }
 
-        void table_CellClickDescription(object sender, DataGridViewCellEventArgs e, DataGridView dataGridView)
+        private void CommandsListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (e.RowIndex < 0) return;
-            string code = dataGridView["id", e.RowIndex].Value.ToString();
-            var command = Command_manager.AllCommands.FirstOrDefault(cmd => cmd.CmdCode == code);
-            Window.richTextBox1.Text = command.CmdDescription;
-        }
-
-        private void RichTextBox1_LinkClicked(object sender, LinkClickedEventArgs e)
-        {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(e.LinkText)
+            CommandViewItem selected = Window.CommandsListBox.SelectedItem as CommandViewItem;
+            if (selected == null)
             {
-                UseShellExecute = true
-            });
+                Window.SelectedCommandTitle.Text = "Информация";
+                Window.SelectedCommandDescription.Text = "Выберите команду из списка, чтобы увидеть её описание.";
+                return;
+            }
+
+            Window.SelectedCommandTitle.Text = selected.Name;
+            Window.SelectedCommandDescription.Text = string.IsNullOrWhiteSpace(selected.Description)
+                ? "Описание отсутствует."
+                : selected.Description;
         }
 
         public void CreateTabs()
         {
             Logger.Info("CreateTabs", $"Отрисовка вкладок...");
+            Window.CategoriesTabControl.Items.Clear();
+            _tabItemsCache.Clear();
+
             if (Command_manager.CommandsDictionary != null)
             {
+                bool isManager = string.Equals(
+                    UserConfig.post,
+                    UserConfigFile.ManagerPost,
+                    StringComparison.InvariantCultureIgnoreCase);
+
                 foreach (var tab in Command_manager.CommandsDictionary)
                 {
                     Logger.Info("CreateTabs", $"Вкладка {tab}");
-                    if (string.Equals(UserConfig.post, UserConfigFile.ManagerPost, System.StringComparison.InvariantCultureIgnoreCase))
+                    if (isManager)
                     {
                         Logger.Info("CreateTabs", $"Роль пользователя {UserConfig.post}, добавляем вкладки с '#'");
                         if (!UserConfig.exceptionTabs.Contains(tab.Key))
                         {
-                            CreateNewTab(tab.Key);
+                            AddTab(tab.Key, tab.Value);
                         }
                     }
                     else
                     {
                         if (!UserConfig.exceptionTabs.Contains(tab.Key) & !tab.Key.Contains('#'))
                         {
-                            CreateNewTab(tab.Key);
+                            AddTab(tab.Key, tab.Value);
                         }
                     }
                 }
             }
-        }
 
-        private void CreateNewTab(string tabName)
-        {
-            TabPage tabPage = new TabPage
+            if (Window.CategoriesTabControl.Items.Count > 0)
             {
-                Text = tabName,
-            };
-            DataGridView dataGridView = CreateDataGrid(tabName);
-            tabPage.Controls.Add(dataGridView);
-            Window.tabControl.TabPages.Add(tabPage);
-        }
-
-        public DataGridView CreateDataGrid(string tabName)
-        {
-            DataGridView dataGridView = new DataGridView
-            {
-                AllowUserToResizeColumns = false,
-                AllowUserToResizeRows = false,
-                Name = $"table{tabName}",
-                Dock = DockStyle.Fill,
-                AllowUserToAddRows = false,
-                AllowUserToDeleteRows = false
-            };
-
-            DataGridViewCellStyle columnHeaderStyle = new DataGridViewCellStyle
-            {
-                Alignment = DataGridViewContentAlignment.MiddleLeft,
-                BackColor = SystemColors.Control,
-                Font = new Font("Microsoft Sans Serif", 10, FontStyle.Bold),
-                ForeColor = SystemColors.WindowText,
-                SelectionBackColor = SystemColors.Highlight,
-                SelectionForeColor = SystemColors.HighlightText,
-                WrapMode = DataGridViewTriState.True
-            };
-
-            dataGridView.ColumnHeadersDefaultCellStyle = columnHeaderStyle;
-            dataGridView.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
-
-            DataGridViewCellStyle cellStyle = new DataGridViewCellStyle
-            {
-                Alignment = DataGridViewContentAlignment.MiddleLeft,
-                BackColor = SystemColors.Window,
-                Font = new Font("Microsoft Sans Serif", 10, FontStyle.Regular),
-                ForeColor = SystemColors.ControlText,
-                SelectionBackColor = SystemColors.Highlight,
-                SelectionForeColor = SystemColors.HighlightText,
-                WrapMode = DataGridViewTriState.True,
-            };
-
-            dataGridView.DefaultCellStyle = cellStyle;
-
-            DataGridViewCellStyle rowStyle = new DataGridViewCellStyle
-            {
-                Font = new Font("Microsoft Sans Serif", 10, FontStyle.Regular),
-                WrapMode = DataGridViewTriState.True,
-            };
-
-            dataGridView.RowsDefaultCellStyle = rowStyle;
-
-            dataGridView.ReadOnly = true;
-            dataGridView.MultiSelect = false;
-            dataGridView.RowHeadersDefaultCellStyle = columnHeaderStyle;
-            dataGridView.RowHeadersVisible = false;
-            dataGridView.RowHeadersWidth = 51;
-            dataGridView.RowTemplate.Height = 50;
-            dataGridView.SelectionMode = DataGridViewSelectionMode.CellSelect;
-
-            CreateColumns(dataGridView);
-            foreach (var command in Command_manager.CommandsDictionary[tabName])
-            {
-                AddRowToDataGridView(dataGridView, "", command.CmdCode, command.CmdName, command.CmdImage);
+                Window.CategoriesTabControl.SelectedIndex = 0;
             }
-            dataGridView.CellClick += (s, e) => {
-                table_CellClickRunCommand(s, e, dataGridView);
-                table_CellClickDescription(s, e, dataGridView);
-            };
-
-            return dataGridView;
+            UpdateCommandList();
         }
 
-        public void CreateColumns(DataGridView dataGridView)
+        private void AddTab(string tabName, List<Command> commands)
         {
-            DataGridViewImageColumn imageColumn = new DataGridViewImageColumn
-            {
-                Name = " ",
-                Width = 50,
-                HeaderText = " ",
-            };
-            DataGridViewButtonColumn buttonColumn = new DataGridViewButtonColumn
-            {
-                Name = "Выбор",
-                UseColumnTextForButtonValue = false,
-                Width = 50,
-                HeaderText = " ",
-            };
-            DataGridViewTextBoxColumn idColumn = new DataGridViewTextBoxColumn
-            {
-                Name = "id",
-                HeaderText = "id",
-                Visible = false,
-            };
-            DataGridViewTextBoxColumn NameColumn = new DataGridViewTextBoxColumn
-            {
-                Name = "Имя",
-                HeaderText = "Имя",
-                AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
-                Width = 200
-            };
-            dataGridView.Columns.Add(imageColumn);
-            dataGridView.Columns.Add(idColumn);
-            dataGridView.Columns.Add(NameColumn);
-            dataGridView.Columns.Add(buttonColumn);
+            _tabItemsCache[tabName] = commands.Select(cmd => new CommandViewItem(cmd)).ToList();
+            Window.CategoriesTabControl.Items.Add(new TabItem { Header = tabName });
         }
 
-        private void AddRowToDataGridView(DataGridView dataGridView, string buttonText, string code, string name, Image image)
+        private void UpdateCommandList()
         {
-            int rowIndex = dataGridView.Rows.Add();
-            DataGridViewRow row = dataGridView.Rows[rowIndex];
+            TabItem selectedTab = Window.CategoriesTabControl.SelectedItem as TabItem;
+            string tabName = selectedTab?.Header as string;
+            if (string.IsNullOrEmpty(tabName) || !_tabItemsCache.TryGetValue(tabName, out List<CommandViewItem> items))
+            {
+                Window.CommandsListBox.ItemsSource = null;
+                return;
+            }
 
-            row.Cells["Выбор"].Value = buttonText;
-            row.Cells[" "].Value = image;
-            row.Cells["id"].Value = code;
-            row.Cells["Имя"].Value = name;
+            string query = Window.SearchTextBox.Text?.Trim();
+            if (string.IsNullOrEmpty(query))
+            {
+                Window.CommandsListBox.ItemsSource = items;
+            }
+            else
+            {
+                Window.CommandsListBox.ItemsSource = items
+                    .Where(item => !string.IsNullOrEmpty(item.Name) &&
+                                   item.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
+                    .ToList();
+            }
+
+            Window.SelectedCommandTitle.Text = "Информация";
+            Window.SelectedCommandDescription.Text = "Выберите команду из списка, чтобы увидеть её описание.";
         }
     }
 }

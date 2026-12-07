@@ -1,4 +1,4 @@
-﻿using Autodesk.Revit.DB;
+using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using System;
 using System.Collections.Generic;
@@ -20,17 +20,20 @@ namespace PluginsManager
         public Dictionary<string, List<Command>> CommandsDictionary = new Dictionary<string, List<Command>>();
         public string FolderPath { get; set; }
         public ExternalEvent ExternalEvent { get; set; }
+        public Handler EventHandler { get; private set; }
+        public List<string> LoadErrors { get; } = new List<string>();
+        public HashSet<string> RestartRequiredAssemblies { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        private readonly Dictionary<string, string> _loadedAssemblyFingerprints =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         public CommandManager(UIApplication uiApp, string folderPath)
         {
             UiApp = uiApp;
             FolderPath = folderPath;
             GetExternalCommandsFromAssembly();
-            Handler eventHandler = new Handler(this);
-            ExternalEvent externalEvent = ExternalEvent.Create(eventHandler);
-            ExternalEvent = externalEvent;
-
+            EventHandler = new Handler(this);
+            ExternalEvent = ExternalEvent.Create(EventHandler);
         }
 
         public void Refresh(string folderPath)
@@ -39,11 +42,36 @@ namespace PluginsManager
             AllCommands.Clear();
             AllTypes.Clear();
             CommandsDictionary.Clear();
+            LoadErrors.Clear();
+            RestartRequiredAssemblies.Clear();
             FolderPath = folderPath;
             GetExternalCommandsFromAssembly();
-            Handler eventHandler = new Handler(this);
-            ExternalEvent externalEvent = ExternalEvent.Create(eventHandler);
-            ExternalEvent = externalEvent;
+            if (ExternalEvent == null)
+            {
+                EventHandler = new Handler(this);
+                ExternalEvent = ExternalEvent.Create(EventHandler);
+            }
+        }
+
+        public bool IsRestartRequired(Command cmd)
+        {
+            if (cmd == null || string.IsNullOrWhiteSpace(cmd.DllPath)) return false;
+            string fileName = Path.GetFileName(cmd.DllPath);
+            return !string.IsNullOrWhiteSpace(fileName) && RestartRequiredAssemblies.Contains(fileName);
+        }
+
+        private static string GetFileFingerprint(string path)
+        {
+            try
+            {
+                FileInfo info = new FileInfo(path);
+                if (!info.Exists) return string.Empty;
+                return info.LastWriteTimeUtc.Ticks + ":" + info.Length;
+            }
+            catch
+            {
+                return string.Empty;
+            }
         }
 
         public void RunCommand(string commandName)
@@ -112,6 +140,16 @@ namespace PluginsManager
                     {
                         Logger.Info("GetExternalCommandsFromAssembly", $"[{i}]: {dllFile}");
                         Logger.Info("GetExternalCommandsFromAssembly", $"Поптыка загрузить сборку из текущего AppDomain...");
+                        string dllName = Path.GetFileName(dllFile);
+                        string currentFingerprint = GetFileFingerprint(dllFile);
+                        if (_loadedAssemblyFingerprints.TryGetValue(dllName, out string loadedFingerprint))
+                        {
+                            if (!string.Equals(loadedFingerprint, currentFingerprint, StringComparison.Ordinal))
+                            {
+                                RestartRequiredAssemblies.Add(dllName);
+                            }
+                        }
+
                         var assembly = FindLoadedAssemblyByLocation(dllFile);
                         if (assembly == null)
                         {
@@ -129,6 +167,11 @@ namespace PluginsManager
                             continue;
                         }
 
+                        if (!_loadedAssemblyFingerprints.ContainsKey(dllName) && !string.IsNullOrEmpty(currentFingerprint))
+                        {
+                            _loadedAssemblyFingerprints[dllName] = currentFingerprint;
+                        }
+
                         IEnumerable<Type> externalCommands = assembly.GetTypes()
                             .Where(type => typeof(IExternalCommand).IsAssignableFrom(type) && !type.IsAbstract);
 
@@ -142,6 +185,7 @@ namespace PluginsManager
                     catch (Exception ex)
                     {
                         Logger.Error("GetExternalCommandsFromAssembly", $"dll = [{dllFile}] - {ex.Message}");
+                        LoadErrors.Add($"{Path.GetFileName(dllFile)}: {ex.Message}");
                     }
                 }
                 Logger.Separator();
