@@ -100,6 +100,9 @@ namespace Build
             project.UI = WUI.WixUI_FeatureTree;
             project.OutDir = Properties.OutputDir;
             project.InstallPrivileges = InstallPrivileges.limited;
+            project.Codepage = "1251";
+            project.Language = "ru-RU";
+
             try
             {
                 Compiler.BuildMsi(project);

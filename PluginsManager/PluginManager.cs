@@ -1,7 +1,6 @@
-﻿using Autodesk.Revit.UI;
-using Autodesk.Revit.DB;
 using Autodesk.Revit.Attributes;
-using System.IO;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.UI;
 
 namespace PluginsManager
 {
@@ -11,23 +10,42 @@ namespace PluginsManager
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
             Logger.Clear();
-            Logger.Info("main", "Приложение запущено");
+            Logger.Info("main", "Открытие встроенной панели Plugins Manager");
             UIApplication uiApp = commandData.Application;
-            PathManager.Init();
-            UserConfig.Init();
 
-            TempFiles.Init();
+            App.Coordinator.EnsureInitialized(uiApp);
+            if (DockablePane.PaneExists(App.MainPaneId))
+            {
+                DockablePane pane = uiApp.GetDockablePane(App.MainPaneId);
+                pane.Show();
+            }
 
-            UserConfig.GetUserSettings();
-
-            CommandConfig.GetDllSettings();
-
-            Dllmanager.LoadDllListFromXml();
-
-            CommandManager commandManager = new CommandManager(uiApp, PathManager.tempDllDir);
-
-            WindowManager windowManager = new WindowManager(commandManager, uiApp);
             IsDebugWindow.Show();
+            return Result.Succeeded;
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class OpenFavoritesCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            UIApplication uiApp = commandData.Application;
+            App.Coordinator.EnsureInitialized(uiApp);
+
+            if (DockablePane.PaneExists(App.FavoritesPaneId))
+            {
+                DockablePane pane = uiApp.GetDockablePane(App.FavoritesPaneId);
+                if (pane.IsShown())
+                {
+                    pane.Hide();
+                }
+                else
+                {
+                    pane.Show();
+                }
+            }
+
             return Result.Succeeded;
         }
     }

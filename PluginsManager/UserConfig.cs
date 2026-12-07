@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows.Forms;
 using System.Xml.Linq;
 using static PluginsManager.Const;
@@ -23,6 +23,28 @@ namespace PluginsManager
             }
             Logger.Info("UserConfig", $"Файл конфигурации пользователя [{PathManager.userConfigFile}]");
             Logger.Info("UserConfig", $"Папка с копиями файлов [{PathManager.tempDllDir}]");
+        }
+
+        public static bool TryLoadExistingSettings()
+        {
+            if (!File.Exists(PathManager.userConfigFile))
+            {
+                return false;
+            }
+
+            try
+            {
+                XDocument xmlDoc = XDocument.Load(PathManager.userConfigFile);
+                var sourcePath = xmlDoc.Element(Const.UserConfigFile.XmlSettings)?.Element(Const.UserConfigFile.XmlFolderPath)?.Value ?? string.Empty;
+                PathManager.SetSourcePath(sourcePath);
+                exceptionTabs = xmlDoc.Element(Const.UserConfigFile.XmlSettings)?.Element(Const.UserConfigFile.XmlExceptionTabs)?.Value ?? string.Empty;
+                post = xmlDoc.Element(Const.UserConfigFile.XmlSettings)?.Element(Const.UserConfigFile.XmlPost)?.Value ?? string.Empty;
+                return !string.IsNullOrWhiteSpace(sourcePath) && Directory.Exists(sourcePath);
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         public static void GetUserSettings()
@@ -83,7 +105,7 @@ namespace PluginsManager
                     Logger.Info("SetPathToUserConfigFileDialog", $":исходная папка = [{PathManager.sourceDir}]");
                     Logger.Info("SetPathToUserConfigFileDialog", $":исключенные вкладки = [{exceptionTabs}]");
                     Logger.Info("SetPathToUserConfigFileDialog", $":роль = [{post}]");
-                    settings.Save(PathManager.userConfigFile);
+                    FavoritesConfig.SaveXmlAtomically(PathManager.userConfigFile, new XDocument(settings));
                     Logger.Info("SetPathToUserConfigFileDialog", $":Сохранение конигурации пользователя [{PathManager.userConfigFile}]");
                     CommandConfig.CreateConfigFile();
                     TempFiles.CopyToTemp(PathManager.sourceDir);
